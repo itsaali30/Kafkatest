@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Kafka Topic CRUD</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+  <script src="https://unpkg.com/axios/dist/axios.min.js"></script>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 2rem; max-width: 900px }
+    input, select, button { padding: .6rem; margin: .3rem; }
+    table { border-collapse: collapse; width: 100%; margin-top: 1rem }
+    td, th { border: 1px solid #ddd; padding: .5rem; }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <h1>Kafka Topic CRUD</h1>
+    <section>
+      <button @click="loadTopics">Refresh Topics</button>
+      <p v-if="error" style="color:crimson">{{ error }}</p>
+      <table v-if="topics.length">
+        <thead><tr><th>Topic</th><th>Actions</th></tr></thead>
+        <tbody>
+          <tr v-for="t in topics" :key="t">
+            <td>{{ t }}</td>
+            <td>
+              <button @click="delTopic(t)">Delete</button>
+              <button @click="setCompact(t)">Set compact</button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+    <section style="margin-top:2rem">
+      <h2>Create topic</h2>
+      <input v-model="form.topic" placeholder="topic name" />
+      <input v-model.number="form.partitions" type="number" min="1" placeholder="partitions" />
+      <input v-model.number="form.rf" type="number" min="1" placeholder="replication factor" />
+      <select v-model="form.policy">
+        <option value="">cleanup.policy (optional)</option>
+        <option value="delete">delete</option>
+        <option value="compact">compact</option>
+        <option value="compact,delete">compact,delete</option>
+      </select>
+      <button @click="create">Create</button>
+    </section>
+  </div>
+  <script>
+  const api = (name, data) =>
+    axios.post(`/.netlify/functions/${name}`, data || {}, { headers: { 'Content-Type': 'application/json' } });
+
+  const app = Vue.createApp({
+    data: () => ({ topics: [], error: '', form: { topic: '', partitions: 1, rf: 1, policy: '' } }),
+    methods: {
+      async loadTopics() {
+        this.error = ''; 
+        try {
+          const { data } = await axios.get('/.netlify/functions/kafka-list-topics');
+          this.topics = data.topics.filter(t => !t.startsWith('_'));
+        } catch (e) { this.error = e?.response?.data?.error || e.message; }
+      },
+      async create() {
+        this.error = '';
+        const configEntries = [];
+        if (this.form.policy) configEntries.push({ name: 'cleanup.policy', value: this.form.policy });
+        try {
+          await api('kafka-create-topic', {
+            topic: this.form.topic, partitions: this.form.partitions,
+            replicationFactor: this.form.rf, configEntries
+          });
+          await this.loadTopics();
+        } catch (e) { this.error = e?.response?.data?.error || e.message; }
+      },
+      async delTopic(topic) {
+        this.error = '';
+        if (!confirm(`Delete topic "${topic}"?`)) return;
+        try {
+          await api('kafka-delete-topic', { topic });
+          await this.loadTopics();
+        } catch (e) { this.error = e?.response?.data?.error || e.message; }
+      },
+      async setCompact(topic) {
+        this.error = '';
+        try {
+          await api('kafka-update-topic', {
+            topic,
+            configEntries: [{ name: 'cleanup.policy', value: 'compact' }]
+          });
+          alert('Updated!');
+        } catch (e) { this.error = e?.response?.data?.error || e.message; }
+      }
+    },
+    mounted() { this.loadTopics(); }
+  });
+  app.mount('#app');
+  </script>
+</body>
+</html>
